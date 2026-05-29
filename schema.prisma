@@ -1,0 +1,387 @@
+// ODEX Database Schema
+// PostgreSQL via Railway
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ================================
+// ENUMS
+// ================================
+
+enum UserRole {
+  SUPER_ADMIN
+  RESTAURANT_OWNER
+  STAFF
+  CUSTOMER
+}
+
+enum AuthProvider {
+  EMAIL
+  PHONE
+}
+
+enum OtpType {
+  EMAIL_VERIFICATION
+  PHONE_VERIFICATION
+  PASSWORD_RESET
+  LOGIN
+}
+
+enum RestaurantStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+  CLOSED
+}
+
+enum TableStatus {
+  AVAILABLE
+  OCCUPIED
+  RESERVED
+  INACTIVE
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PREPARING
+  READY
+  DELIVERED
+  CANCELLED
+  PAID
+}
+
+enum PaymentMethod {
+  CASH
+  ONLINE
+  WAVE
+  ORANGE_MONEY
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+}
+
+enum StaffRole {
+  MANAGER
+  WAITER
+  CASHIER
+  KITCHEN
+}
+
+enum CategoryStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum ItemStatus {
+  AVAILABLE
+  UNAVAILABLE
+  OUT_OF_STOCK
+}
+
+// ================================
+// USERS & AUTH
+// ================================
+
+model User {
+  id              String       @id @default(uuid())
+  email           String?      @unique
+  phone           String?      @unique
+  passwordHash    String?
+  role            UserRole     @default(CUSTOMER)
+  isEmailVerified Boolean      @default(false)
+  isPhoneVerified Boolean      @default(false)
+  isActive        Boolean      @default(true)
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  profile         UserProfile?
+  refreshTokens   RefreshToken[]
+  otps            Otp[]
+  restaurants     Restaurant[] @relation("OwnerRestaurants")
+  staffProfiles   StaffMember[]
+  orders          Order[]      @relation("CustomerOrders")
+
+  @@map("users")
+}
+
+model UserProfile {
+  id          String   @id @default(uuid())
+  userId      String   @unique
+  firstName   String
+  lastName    String
+  avatarUrl   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_profiles")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  isRevoked Boolean  @default(false)
+  userAgent String?
+  ipAddress String?
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("refresh_tokens")
+}
+
+model Otp {
+  id        String   @id @default(uuid())
+  userId    String?
+  target    String   // email or phone number
+  code      String
+  type      OtpType
+  isUsed    Boolean  @default(false)
+  expiresAt DateTime
+  attempts  Int      @default(0)
+  createdAt DateTime @default(now())
+
+  user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("otps")
+}
+
+// ================================
+// RESTAURANTS
+// ================================
+
+model Restaurant {
+  id            String           @id @default(uuid())
+  ownerId       String
+  name          String
+  slug          String           @unique
+  description   String?
+  logoUrl       String?
+  coverUrl      String?
+  phone         String?
+  email         String?
+  address       String?
+  city          String           @default("Dakar")
+  country       String           @default("SN")
+  currency      String           @default("XOF")
+  status        RestaurantStatus @default(PENDING)
+  isOpen        Boolean          @default(false)
+  openingHours  Json?            // { mon: { open: "08:00", close: "22:00" }, ... }
+  settings      Json?            // misc settings
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  owner         User             @relation("OwnerRestaurants", fields: [ownerId], references: [id])
+  tables        Table[]
+  categories    MenuCategory[]
+  menuItems     MenuItem[]
+  orders        Order[]
+  staff         StaffMember[]
+  analytics     Analytics[]
+
+  @@map("restaurants")
+}
+
+// ================================
+// TABLES & QR CODES
+// ================================
+
+model Table {
+  id           String      @id @default(uuid())
+  restaurantId String
+  number       String      // e.g. "1", "A1", "Terrasse-1"
+  name         String?     // optional friendly name
+  capacity     Int         @default(4)
+  status       TableStatus @default(AVAILABLE)
+  qrCode       String?     @unique // QR code data URL stored
+  qrToken      String      @unique @default(uuid()) // token in QR URL
+  isActive     Boolean     @default(true)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  restaurant   Restaurant  @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  orders       Order[]
+
+  @@unique([restaurantId, number])
+  @@map("tables")
+}
+
+// ================================
+// MENU
+// ================================
+
+model MenuCategory {
+  id           String         @id @default(uuid())
+  restaurantId String
+  name         String
+  nameWolof    String?        // optional Wolof translation
+  description  String?
+  imageUrl     String?
+  status       CategoryStatus @default(ACTIVE)
+  sortOrder    Int            @default(0)
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  restaurant   Restaurant     @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  items        MenuItem[]
+
+  @@map("menu_categories")
+}
+
+model MenuItem {
+  id           String     @id @default(uuid())
+  restaurantId String
+  categoryId   String
+  name         String
+  nameWolof    String?
+  description  String?
+  imageUrl     String?
+  price        Int        // in FCFA (no decimals)
+  status       ItemStatus @default(AVAILABLE)
+  isPopular    Boolean    @default(false)
+  isSpicy      Boolean    @default(false)
+  isVegan      Boolean    @default(false)
+  allergens    String[]   @default([])
+  prepTime     Int?       // minutes
+  sortOrder    Int        @default(0)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  restaurant   Restaurant  @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  category     MenuCategory @relation(fields: [categoryId], references: [id])
+  orderItems   OrderItem[]
+
+  @@map("menu_items")
+}
+
+// ================================
+// ORDERS
+// ================================
+
+model Order {
+  id             String        @id @default(uuid())
+  orderNumber    String        @unique // e.g. "ORD-2025-0001"
+  restaurantId   String
+  tableId        String?
+  customerId     String?
+  customerName   String?       // for walk-in guests
+  customerPhone  String?
+  status         OrderStatus   @default(PENDING)
+  paymentMethod  PaymentMethod @default(CASH)
+  paymentStatus  PaymentStatus @default(PENDING)
+  subtotal       Int           // FCFA
+  tax            Int           @default(0)
+  total          Int
+  notes          String?
+  estimatedTime  Int?          // minutes
+  confirmedAt    DateTime?
+  preparedAt     DateTime?
+  deliveredAt    DateTime?
+  paidAt         DateTime?
+  cancelledAt    DateTime?
+  cancelReason   String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  restaurant     Restaurant    @relation(fields: [restaurantId], references: [id])
+  table          Table?        @relation(fields: [tableId], references: [id])
+  customer       User?         @relation("CustomerOrders", fields: [customerId], references: [id])
+  items          OrderItem[]
+  payment        Payment?
+
+  @@map("orders")
+}
+
+model OrderItem {
+  id          String   @id @default(uuid())
+  orderId     String
+  menuItemId  String
+  name        String   // snapshot at order time
+  price       Int      // snapshot at order time
+  quantity    Int
+  notes       String?
+  createdAt   DateTime @default(now())
+
+  order       Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuItem    MenuItem @relation(fields: [menuItemId], references: [id])
+
+  @@map("order_items")
+}
+
+// ================================
+// PAYMENTS
+// ================================
+
+model Payment {
+  id              String        @id @default(uuid())
+  orderId         String        @unique
+  amount          Int
+  method          PaymentMethod
+  status          PaymentStatus @default(PENDING)
+  transactionRef  String?       @unique
+  providerRef     String?       // external payment provider ref
+  metadata        Json?
+  paidAt          DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  order           Order         @relation(fields: [orderId], references: [id])
+
+  @@map("payments")
+}
+
+// ================================
+// STAFF
+// ================================
+
+model StaffMember {
+  id           String    @id @default(uuid())
+  restaurantId String
+  userId       String
+  role         StaffRole @default(WAITER)
+  isActive     Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  user         User       @relation(fields: [userId], references: [id])
+
+  @@unique([restaurantId, userId])
+  @@map("staff_members")
+}
+
+// ================================
+// ANALYTICS
+// ================================
+
+model Analytics {
+  id              String     @id @default(uuid())
+  restaurantId    String
+  date            DateTime   @db.Date
+  totalOrders     Int        @default(0)
+  totalRevenue    Int        @default(0)
+  avgOrderValue   Int        @default(0)
+  cancelledOrders Int        @default(0)
+  peakHour        Int?       // 0-23
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  restaurant      Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+
+  @@unique([restaurantId, date])
+  @@map("analytics")
+}
