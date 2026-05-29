@@ -2,7 +2,7 @@ import { Server as SocketServer, Socket } from 'socket.io';
 import { Server as HttpServer } from 'http';
 import { verifyAccessToken } from '../utils/jwt';
 import { logger } from '../utils/logger';
-import { config } from '.';
+import { config } from '../config';
 
 let io: SocketServer;
 
